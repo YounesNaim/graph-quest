@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Graph Quest 3D — un jeu de théorie des graphes</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; overflow: hidden; background: #0b1020; color: #e8ecf4;
+         font-family: "Segoe UI", system-ui, sans-serif; }
+  #app { position: fixed; inset: 0; }
+  .panel { position: absolute; background: rgba(13, 20, 38, 0.88); border: 1px solid #2a3a5c;
+           border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(4px); }
+  #title { top: 12px; left: 12px; max-width: 360px; }
+  #title h1 { margin: 0 0 6px; font-size: 20px; color: #ffd700; }
+  #title p { margin: 4px 0; font-size: 13px; line-height: 1.45; }
+  #rules { top: 12px; right: 12px; width: 340px; max-height: calc(100vh - 24px); overflow-y: auto; }
+  #rules h2 { margin: 0 0 8px; font-size: 16px; color: #7fb3ff; }
+  #rules ol { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.4; }
+  #rules li { margin-bottom: 6px; }
+  #rules b { color: #ffd98a; }
+  #status { bottom: 12px; left: 12px; min-width: 300px; font-size: 13px; line-height: 1.6; }
+  #status .row { display: flex; justify-content: space-between; gap: 18px; }
+  #status .k { color: #8fa3c8; }
+  #message { bottom: 12px; left: 50%; transform: translateX(-50%); max-width: 520px;
+             font-size: 14px; text-align: center; border-color: #3d5a8a; }
+  #message.error { border-color: #ff5566; color: #ffb3ba; }
+  #message.success { border-color: #44dd88; color: #a5f3c9; }
+  #controls { bottom: 12px; right: 12px; display: flex; flex-direction: column; gap: 8px; }
+  button { background: #1c2c4d; color: #e8ecf4; border: 1px solid #3d5a8a; border-radius: 6px;
+           padding: 8px 14px; font-size: 13px; cursor: pointer; }
+  button:hover { background: #27407a; }
+  #legend { top: 210px; left: 12px; font-size: 12px; line-height: 1.7; max-width: 360px; }
+  .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; }
+  #overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+             background: rgba(5, 8, 18, 0.75); z-index: 10; }
+  #overlay .box { background: #101a30; border: 1px solid #3d5a8a; border-radius: 14px;
+                  padding: 28px 36px; text-align: center; max-width: 520px; }
+  #overlay h2 { margin: 0 0 10px; font-size: 26px; }
+  #overlay p { font-size: 14px; line-height: 1.5; }
+  #solution { display: none; margin-top: 8px; font-size: 12px; color: #a5f3c9; line-height: 1.6; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="title" class="panel">
+  <h1>★ Graph Quest 3D</h1>
+  <p><b>But du jeu :</b> atteindre la <b>Sortie</b> (étoile dorée) après avoir collecté les
+  <b>2 artefacts</b>, en visitant au moins <b>6 nœuds</b>, sans enfreindre les <b>15 règles</b>.</p>
+  <p>Clique sur un nœud voisin pour vous déplacer le long d'une arête. Glissez pour orbiter, molette pour zoomer.</p>
+  <div id="solution"></div>
+</div>
+
+<div id="legend" class="panel">
+  <span class="dot" style="background:#2f7bff"></span>nœud bleu &nbsp;
+  <span class="dot" style="background:#ff9838"></span>nœud orange<br/>
+  <span class="dot" style="background:#ff3b3b"></span>corrompu (interdit) &nbsp;
+  <span class="dot" style="background:#a855f7"></span>portail<br/>
+  <span class="dot" style="background:#ffd700"></span>sortie &nbsp;
+  <span class="dot" style="background:#44dd88"></span>anneau vert = artefact<br/>
+  <span style="color:#e8d44d">- - -</span> pont (arête jaune pointillée) &nbsp;➤ flèche = sens unique
+</div>
+
+<div id="rules" class="panel">
+  <h2>Les 15 règles du jeu</h2>
+  <ol>
+    <li><b>Connexité</b> — on se déplace uniquement le long d'une arête reliant deux nœuds.</li>
+    <li><b>Unicité des arêtes</b> — chaque arête ne peut être empruntée qu'une seule fois.</li>
+    <li><b>Unicité des nœuds</b> — chaque nœud ne peut être visité qu'une seule fois.</li>
+    <li><b>Alternance</b> — il faut alterner nœuds bleus / orange à chaque déplacement (portails exemptés).</li>
+    <li><b>Sens unique</b> — une arête ornée d'une flèche ne se parcourt que dans le sens de la flèche.</li>
+    <li><b>Énergie</b> — chaque arête coûte son poids en énergie ; la réserve de départ est de 13.</li>
+    <li><b>Corruption</b> — les nœuds rouges (corrompus) sont interdits de visite.</li>
+    <li><b>Portails</b> — le nœud violet téléporte gratuitement vers Delta : aucun coût, aucune arête empruntée ; la destination ne doit pas avoir été visitée.</li>
+    <li><b>Ponts</b> — deux ponts (arêtes jaunes pointillées) ne peuvent pas être empruntés consécutivement.</li>
+    <li><b>Sortie paire</b> — la Sortie n'est activable que si son degré (nombre d'arêtes) est pair.</li>
+    <li><b>Artefacts</b> — les 2 artefacts (anneaux verts) doivent être collectés avant d'activer la Sortie.</li>
+    <li><b>Exploration minimale</b> — il faut visiter au moins 6 nœuds avant de terminer.</li>
+    <li><b>Non-retour</b> — impossible de revenir sur un nœud déjà quitté, même par un portail.</li>
+    <li><b>Dernière arête</b> — la dernière arête empruntée doit mener directement à la Sortie.</li>
+    <li><b>Poids contrastés</b> — deux arêtes de même poids consécutives sont interdites.</li>
+  </ol>
+</div>
+
+<div id="status" class="panel">
+  <div class="row"><span class="k">Nœud courant</span><span id="st-node">—</span></div>
+  <div class="row"><span class="k">Énergie</span><span id="st-energy">—</span></div>
+  <div class="row"><span class="k">Artefacts</span><span id="st-artefacts">—</span></div>
+  <div class="row"><span class="k">Nœuds visités</span><span id="st-visited">—</span></div>
+  <div class="row"><span class="k">Déplacements</span><span id="st-moves">—</span></div>
+</div>
+
+<div id="message" class="panel">Bienvenue ! Cliquez sur un nœud voisin du Départ pour commencer.</div>
+
+<div id="controls" class="panel">
+  <button id="btn-reset">↻ Recommencer</button>
+  <button id="btn-solution">💡 Voir la solution</button>
+</div>
+
+<div id="overlay"><div class="box">
+  <h2 id="ov-title"></h2>
+  <p id="ov-text"></p>
+  <button id="ov-close">Fermer</button>
+</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ============================ DONNÉES DU JEU ============================
+const START_ENERGY = 13;
+const MIN_VISITS = 6;
+
+const NODES = [
+  { id: 0, color: 'bleu',   type: 'depart',   label: 'Départ',    pos: [-8, 0, 0] },
+  { id: 1, color: 'orange', type: 'normal',   label: 'Alpha',     pos: [-5, 2, -3] },
+  { id: 2, color: 'orange', type: 'artefact', label: 'Artefact A', pos: [-4, -2, 3] },
+  { id: 3, color: 'bleu',   type: 'normal',   label: 'Beta',      pos: [-1, 1, -4] },
+  { id: 4, color: 'bleu',   type: 'normal',   label: 'Delta',     pos: [0, 0, 0] },
+  { id: 5, color: 'orange', type: 'artefact', label: 'Artefact B', pos: [3, 2, 4] },
+  { id: 6, color: null,     type: 'corrompu', label: 'Corrompu',  pos: [-1, -3, -6] },
+  { id: 7, color: 'bleu',   type: 'normal',   label: 'Gamma',     pos: [5, -1, 1] },
+  { id: 8, color: 'orange', type: 'sortie',   label: 'Sortie',    pos: [8, 0, 0] },
+  { id: 9, color: null,     type: 'portail',  label: 'Portail',   pos: [-6, 3, 2], target: 4 },
+];
+
+const EDGES = [
+  { a: 0, b: 1, w: 1 },
+  { a: 0, b: 2, w: 2 },
+  { a: 1, b: 3, w: 2 },
+  { a: 1, b: 9, w: 1 },
+  { a: 2, b: 3, w: 1 },
+  { a: 2, b: 4, w: 2, directed: true }, // sens 2 -> 4 uniquement
+  { a: 3, b: 4, w: 1 },
+  { a: 3, b: 6, w: 1 },
+  { a: 4, b: 5, w: 1 },
+  { a: 4, b: 7, w: 2 },
+  { a: 5, b: 7, w: 3 },
+  { a: 5, b: 8, w: 2 },
+  { a: 7, b: 8, w: 1 },
+];
+
+const SOLUTION = [0, 1, 3, 2, 4, 5, 7, 8];
+const SORTIE = 8;
+const TOTAL_ARTEFACTS = NODES.filter(n => n.type === 'artefact').length;
+
+// ============================ OUTILS GRAPHE ============================
+const edgeKey = (a, b) => a < b ? `${a}-${b}` : `${b}-${a}`;
+const nodeById = id => NODES.find(n => n.id === id);
+const edgeBetween = (a, b) => EDGES.find(e => edgeKey(e.a, e.b) === edgeKey(a, b));
+const degree = id => EDGES.filter(e => e.a === id || e.b === id).length;
+
+function isBridge(target) {
+  const adj = new Map();
+  for (const e of EDGES) {
+    if (e === target) continue;
+    if (!adj.has(e.a)) adj.set(e.a, []);
+    if (!adj.has(e.b)) adj.set(e.b, []);
+    adj.get(e.a).push(e.b);
+    adj.get(e.b).push(e.a);
+  }
+  const seen = new Set([target.a]);
+  const stack = [target.a];
+  while (stack.length) {
+    const n = stack.pop();
+    for (const m of adj.get(n) || []) {
+      if (!seen.has(m)) { seen.add(m); stack.push(m); }
+    }
+  }
+  return !seen.has(target.b);
+}
+const BRIDGES = new Set(EDGES.filter(isBridge).map(e => edgeKey(e.a, e.b)));
+
+// ============================ ÉTAT DU JEU ============================
+let state;
+function resetState() {
+  state = {
+    current: 0,
+    visited: new Set([0]),
+    usedEdges: new Set(),
+    energy: START_ENERGY,
+    artefacts: new Set(),
+    lastWeight: null,
+    lastBridge: false,
+    moves: 0,
+    status: 'playing',
+  };
+}
+resetState();
+
+// ============================ THREE.JS ============================
+const container = document.getElementById('app');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1020);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(0, 11, 17);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+container.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 0);
+controls.enableDamping = true;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const dir = new THREE.DirectionalLight(0xffffff, 1.1);
+dir.position.set(6, 12, 8);
+scene.add(dir);
+
+const COLOR_HEX = { bleu: 0x2f7bff, orange: 0xff9838, corrompu: 0xff3b3b, portail: 0xa855f7, sortie: 0xffd700 };
+
+function makeLabel(text, color = '#e8ecf4', scale = 1) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 32);
+  const tex = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sprite.scale.set(2.4 * scale, 0.6 * scale, 1);
+  return sprite;
+}
+
+const nodeMeshes = new Map();
+const nodeGroup = new THREE.Group();
+scene.add(nodeGroup);
+
+for (const n of NODES) {
+  const hex = n.type === 'corrompu' ? COLOR_HEX.corrompu
+            : n.type === 'portail' ? COLOR_HEX.portail
+            : n.type === 'sortie' ? COLOR_HEX.sortie
+            : COLOR_HEX[n.color];
+  const geo = n.type === 'sortie' ? new THREE.OctahedronGeometry(0.62)
+            : n.type === 'portail' ? new THREE.TorusGeometry(0.5, 0.18, 16, 40)
+            : new THREE.SphereGeometry(0.5, 32, 32);
+  const mat = new THREE.MeshStandardMaterial({
+    color: hex,
+    emissive: hex,
+    emissiveIntensity: n.type === 'sortie' ? 0.55 : 0.18,
+    roughness: 0.35,
+    metalness: 0.25,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(...n.pos);
+  if (n.type === 'portail') mesh.rotation.x = Math.PI / 2.4;
+  mesh.userData.nodeId = n.id;
+  nodeGroup.add(mesh);
+  nodeMeshes.set(n.id, mesh);
+
+  const label = makeLabel(n.label, n.type === 'sortie' ? '#ffd700' : '#e8ecf4', n.label.length > 8 ? 1.25 : 1);
+  label.position.set(n.pos[0], n.pos[1] - 1.05, n.pos[2]);
+  nodeGroup.add(label);
+
+  if (n.type === 'artefact') {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.78, 0.06, 12, 48),
+      new THREE.MeshStandardMaterial({ color: 0x44dd88, emissive: 0x44dd88, emissiveIntensity: 0.7 })
+    );
+    ring.position.set(...n.pos);
+    ring.rotation.x = Math.PI / 2;
+    ring.userData.artefactOf = n.id;
+    nodeGroup.add(ring);
+  }
+}
+
+// Arêtes
+const edgeGroup = new THREE.Group();
+scene.add(edgeGroup);
+for (const e of EDGES) {
+  const p1 = new THREE.Vector3(...nodeById(e.a).pos);
+  const p2 = new THREE.Vector3(...nodeById(e.b).pos);
+  const bridge = BRIDGES.has(edgeKey(e.a, e.b));
+  let line;
+  if (bridge) {
+    line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([p1, p2]),
+      new THREE.LineDashedMaterial({ color: 0xe8d44d, dashSize: 0.35, gapSize: 0.22 })
+    );
+    line.computeLineDistances();
+  } else {
+    line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([p1, p2]),
+      new THREE.LineBasicMaterial({ color: 0x8299c2 })
+    );
+  }
+  edgeGroup.add(line);
+
+  const mid = p1.clone().add(p2).multiplyScalar(0.5);
+  const wLabel = makeLabel('p=' + e.w, bridge ? '#e8d44d' : '#8fa3c8', 0.55);
+  wLabel.position.copy(mid).add(new THREE.Vector3(0, 0.45, 0));
+  edgeGroup.add(wLabel);
+
+  if (e.directed) {
+    const dirVec = p2.clone().sub(p1).normalize();
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.22, 0.55, 16),
+      new THREE.MeshStandardMaterial({ color: 0xff6655, emissive: 0xff6655, emissiveIntensity: 0.4 })
+    );
+    cone.position.copy(mid).add(dirVec.clone().multiplyScalar(0.9));
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirVec);
+    edgeGroup.add(cone);
+  }
+}
+
+// Joueur
+const player = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(0.28, 0),
+  new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.6 })
+);
+player.position.set(...nodeById(0).pos).add(new THREE.Vector3(0, 0.9, 0));
+scene.add(player);
+
+// ============================ LOGIQUE DE JEU ============================
+const msgBox = document.getElementById('message');
+let anim = null; // { from: Vector3, to: Vector3, t: number, onDone: function }
+let portalPending = false;
+
+function say(text, kind = '') {
+  msgBox.textContent = text;
+  msgBox.className = 'panel' + (kind ? ' ' + kind : '');
+}
+
+function validTargets() {
+  const out = [];
+  for (const e of EDGES) {
+    let target = null;
+    if (e.a === state.current) target = e.b;
+    else if (e.b === state.current) target = e.a;
+    if (target === null) continue;
+    if (checkMove(e, target).ok) out.push(target);
+  }
+  return out;
+}
+
+function checkMove(e, target) {
+  const k = edgeKey(e.a, e.b);
+  const n = nodeById(target);
+  const prev = nodeById(state.current);
+
+  if (state.usedEdges.has(k))
+    return { ok: false, msg: `Règle 2 (Unicité des arêtes) : l'arête ${prev.label} ↔ ${n.label} a déjà été empruntée.` };
+  if (n.type === 'corrompu')
+    return { ok: false, msg: 'Règle 7 (Corruption) : ce nœud est corrompu, visite interdite.' };
+  if (state.visited.has(target))
+    return { ok: false, msg: `Règles 3 & 13 (Unicité / Non-retour) : ${n.label} a déjà été visité.` };
+  if (e.directed && !(e.a === state.current && e.b === target))
+    return { ok: false, msg: `Règle 5 (Sens unique) : l'arête ${prev.label} ↔ ${n.label} ne se parcourt que dans le sens de la flèche.` };
+  if (prev.color && n.color && prev.color === n.color)
+    return { ok: false, msg: `Règle 4 (Alternance) : ${prev.label} (${prev.color}) et ${n.label} (${n.color}) ont la même couleur.` };
+  if (state.energy < e.w)
+    return { ok: false, msg: `Règle 6 (Énergie) : il faut ${e.w} d'énergie, il n'en reste que ${state.energy}.` };
+  if (BRIDGES.has(k) && state.lastBridge)
+    return { ok: false, msg: 'Règle 9 (Ponts) : deux ponts consécutifs sont interdits.' };
+  if (state.lastWeight === e.w)
+    return { ok: false, msg: `Règle 15 (Poids contrastés) : deux arêtes de poids ${e.w} consécutives sont interdites.` };
+  if (n.type === 'sortie') {
+    if (degree(SORTIE) % 2 !== 0)
+      return { ok: false, msg: 'Règle 10 (Sortie paire) : la Sortie est de degré impair, inactivable.' };
+    if (state.artefacts.size < TOTAL_ARTEFACTS)
+      return { ok: false, msg: `Règle 11 (Artefacts) : il reste ${TOTAL_ARTEFACTS - state.artefacts.size} artefact(s) à collecter.` };
+  }
+  return { ok: true };
+}
+
+function tryMove(targetId) {
+  if (state.status !== 'playing' || anim || portalPending) return;
+  const e = edgeBetween(state.current, targetId);
+  if (!e) {
+    say(`Règle 1 (Connexité) : aucune arête ne relie ${nodeById(state.current).label} à ${nodeById(targetId).label}.`, 'error');
+    return;
+  }
+  const check = checkMove(e, targetId);
+  if (!check.ok) { say(check.msg, 'error'); return; }
+
+  state.usedEdges.add(edgeKey(e.a, e.b));
+  state.energy -= e.w;
+  state.lastWeight = e.w;
+  state.lastBridge = BRIDGES.has(edgeKey(e.a, e.b));
+  state.moves += 1;
+
+  const from = player.position.clone();
+  const to = new THREE.Vector3(...nodeById(targetId).pos).add(new THREE.Vector3(0, 0.9, 0));
+  anim = {
+    from, to, t: 0,
+    onDone: () => arriveAt(targetId),
+  };
+}
+
+function arriveAt(id) {
+  state.current = id;
+  state.visited.add(id);
+  const n = nodeById(id);
+
+  if (n.type === 'artefact' && !state.artefacts.has(id)) {
+    state.artefacts.add(id);
+    const ring = nodeGroup.children.find(c => c.userData.artefactOf === id);
+    if (ring) ring.visible = false;
+    say(`Artefact collecté (${state.artefacts.size}/${TOTAL_ARTEFACTS}) !`, 'success');
+  } else if (n.type === 'portail') {
+    say('Portail activé : téléportation vers Delta…');
+    portalPending = true;
+    setTimeout(usePortal, 650);
+    updateHUD();
+    return;
+  } else if (id === SORTIE) {
+    if (state.visited.size >= MIN_VISITS) return win();
+    say(`Règle 12 (Exploration minimale) : ${state.visited.size} nœuds visités, il en faut ${MIN_VISITS}. Continuez !`, 'error');
+  }
+  updateHUD();
+  checkBlocked();
+}
+
+function usePortal() {
+  const target = nodeById(9).target;
+  if (state.visited.has(target)) {
+    portalPending = false;
+    say('Règle 13 (Non-retour) : la destination du portail a déjà été visitée. Portail inutilisable !', 'error');
+    checkBlocked();
+    return;
+  }
+  state.visited.add(target);
+  state.current = target;
+  portalPending = false;
+  const ring = nodeGroup.children.find(c => c.userData.artefactOf === target);
+  say(`Téléportation vers ${nodeById(target).label} : aucun coût, aucune arête (règle 8).`, 'success');
+  if (ring) ring.visible = false;
+  updateHUD();
+  checkBlocked();
+}
+
+function checkBlocked() {
+  if (state.status !== 'playing') return;
+  if (validTargets().length === 0 && !portalPending) {
+    state.status = 'lost';
+    say('Aucun déplacement possible : partie perdue. Cliquez sur « Recommencer ».', 'error');
+    showOverlay('Partie perdue', 'Plus aucun déplacement ne respecte les 15 règles. Tentez une autre stratégie !');
+  }
+}
+
+function win() {
+  state.status = 'won';
+  say(`Victoire ! Sortie atteinte avec ${state.energy} d'énergie restante en ${state.moves} déplacements.`, 'success');
+  updateHUD();
+  showOverlay('★ Victoire !', `Vous avez atteint la Sortie avec ${state.energy} d'énergie restante, ` +
+    `${state.visited.size} nœuds visités et ${state.moves} déplacements. Les 15 règles ont été respectées !`);
+}
+
+function showOverlay(title, text) {
+  document.getElementById('ov-title').textContent = title;
+  document.getElementById('ov-text').textContent = text;
+  document.getElementById('overlay').style.display = 'flex';
+}
+document.getElementById('ov-close').onclick = () => { document.getElementById('overlay').style.display = 'none'; };
+
+// ============================ HUD ============================
+function updateHUD() {
+  document.getElementById('st-node').textContent = nodeById(state.current).label;
+  document.getElementById('st-energy').textContent = `${state.energy} / ${START_ENERGY}`;
+  document.getElementById('st-artefacts').textContent = `${state.artefacts.size} / ${TOTAL_ARTEFACTS}`;
+  document.getElementById('st-visited').textContent = `${state.visited.size} (min ${MIN_VISITS})`;
+  document.getElementById('st-moves').textContent = state.moves;
+
+  const valid = new Set(state.status === 'playing' ? validTargets() : []);
+  for (const [id, mesh] of nodeMeshes) {
+    mesh.material.emissiveIntensity = valid.has(id) ? 0.65 : (nodeById(id).type === 'sortie' ? 0.55 : 0.18);
+  }
+}
+
+// ============================ INTERACTION ============================
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+renderer.domElement.addEventListener('pointerdown', ev => {
+  mouse.x = (ev.clientX / innerWidth) * 2 - 1;
+  mouse.y = -(ev.clientY / innerHeight) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects([...nodeMeshes.values()], false);
+  if (hits.length) tryMove(hits[0].object.userData.nodeId);
+});
+
+document.getElementById('btn-reset').onclick = () => {
+  resetState();
+  portalPending = false;
+  anim = null;
+  player.position.set(...nodeById(0).pos).add(new THREE.Vector3(0, 0.9, 0));
+  for (const c of nodeGroup.children) if (c.userData.artefactOf !== undefined) c.visible = true;
+  document.getElementById('overlay').style.display = 'none';
+  say('Partie réinitialisée. Au Départ !');
+  updateHUD();
+};
+
+document.getElementById('btn-solution').onclick = () => {
+  const el = document.getElementById('solution');
+  if (el.style.display === 'block') { el.style.display = 'none'; return; }
+  el.innerHTML = '<b>Solution de référence :</b><br/>' +
+    SOLUTION.map(id => nodeById(id).label).join(' → ') +
+    '<br/>(Départ → Alpha → Beta → Artefact A → Delta → Artefact B → Gamma → Sortie)';
+  el.style.display = 'block';
+};
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ============================ BOUCLE ============================
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = clock.getDelta();
+  if (anim) {
+    anim.t = Math.min(1, anim.t + dt * 2.2);
+    player.position.lerpVectors(anim.from, anim.to, anim.t);
+    player.position.y += Math.sin(anim.t * Math.PI) * 0.7;
+    if (anim.t >= 1) { const cb = anim.onDone; anim = null; cb(); }
+  }
+  const t = clock.elapsedTime;
+  player.rotation.y += dt * 2;
+  player.position.y += Math.sin(t * 3) * 0.0015;
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+updateHUD();
+animate();
+</script>
+</body>
+</html>
